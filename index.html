@@ -122,6 +122,16 @@ li.flash{animation:fl 1.2s ease-out}
 .toast.on{display:flex}
 .toast span{overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .toast button{height:40px;padding:0 12px;border-radius:10px;font-weight:600;color:var(--red);flex:none}
+.ro-top{padding:calc(env(safe-area-inset-top) + 18px) 16px 6px}
+.ro-top h1{margin:0;font-size:38px;line-height:1.05}
+.ro-meta{color:var(--mute);font-size:15px;margin:4px 0 0}
+.ro-badge{display:inline-flex;align-items:center;gap:6px;margin-top:10px;padding:6px 12px;border-radius:16px;background:var(--line);font-size:13px;font-weight:600}
+.ro li{min-height:52px;padding:0 14px;gap:12px}
+.ro .dot{width:10px;height:10px;border-radius:50%;background:var(--red);flex:none}
+.ro li.got .dot{background:var(--green)}
+.ro li.got .nm{text-decoration:line-through;color:var(--mute)}
+.ro-foot{padding:24px 16px calc(32px + env(safe-area-inset-bottom));text-align:center;color:var(--mute);font-size:14px}
+.ro-foot a{color:var(--redink);font-weight:600}
 </style>
 </head>
 <body>
@@ -167,7 +177,29 @@ li.flash{animation:fl 1.2s ease-out}
 <input type="file" id="fileIn" accept=".json,application/json" hidden>
 
 <script>
-{
+/* Lien de partage en lecture seule : #l=<liste encodée>. N'écrit jamais dans le stockage local. */
+window.__view=/^#l=/.test(location.hash);
+if(window.__view){(async()=>{
+  const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const back='./';
+  try{
+    const raw=location.hash.slice(3),kind=raw[0],b64=raw.slice(1).replace(/-/g,'+').replace(/_/g,'/');
+    let bytes=Uint8Array.from(atob(b64),c=>c.charCodeAt(0));
+    if(kind==='z')bytes=new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+    const d=JSON.parse(new TextDecoder().decode(bytes));
+    const G=Array.isArray(d.g)?d.g:[],n=G.reduce((s,g)=>s+(Array.isArray(g[2])?g[2].length:0),0);
+    const when=d.t?new Date(d.t).toLocaleString('fr-FR',{weekday:'long',day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'}):'';
+    document.title='Liste de courses (lecture seule)';
+    document.body.innerHTML='<header class="ro-top wrap"><h1 class="h">Courses</h1><p class="ro-meta">'+esc(n+' article'+(n>1?'s':''))+(when?' - liste du '+esc(when):'')+'</p><span class="ro-badge">Lecture seule</span></header><main class="wrap ro" style="padding-bottom:0">'+
+      G.map(g=>{const col=/^#[0-9a-f]{3,8}$/i.test(g[1])?g[1]:'#8a8578',it=Array.isArray(g[2])?g[2]:[];
+        return'<section class="grp"><div class="gh"><span class="sign h"><i style="background:'+col+'"></i>'+esc(g[0])+'</span><span class="n">'+it.length+'</span></div><ul>'+
+        it.map(i=>'<li class="'+(i[2]?'got':'')+'"><span class="dot"></span><span class="nm">'+esc(i[0])+'</span>'+(i[1]?'<span class="qt">'+esc(i[1])+'</span>':'')+'</li>').join('')+'</ul></section>'}).join('')+
+      '</main><p class="ro-foot">Cette liste est une copie figée au moment du partage.<br><a href="'+back+'">Ouvrir l\'appli Courses</a></p>';
+  }catch(e){document.body.innerHTML='<div class="empty"><p class="h">Lien illisible</p><p>Le lien de la liste est incomplet ou abîmé.</p><a class="big" style="display:inline-flex;align-items:center" href="'+back+'">Ouvrir l\'appli</a></div>'}
+})();window.addEventListener('hashchange',()=>location.reload())}
+</script>
+<script>
+if(!window.__view){
 /* ================= rayons, dictionnaire, liste de départ ================= */
 const CATS0=[['fl','Fruits et légumes','#3f9b4a'],['bou','Boulangerie','#c98a3a'],['via','Boucherie et volaille','#c9463d'],['cha','Charcuterie et traiteur','#d9738a'],['poi','Poissonnerie','#2f8fa3'],['cre','Crèmerie et oeufs','#5b8fd6'],['fro','Fromages','#d9a92a'],['epi','Épicerie salée','#b0662f'],['suc','Épicerie sucrée','#a35bb8'],['boi','Boissons','#3a6fb0'],['hyg','Hygiène et beauté','#d66fae'],['ent','Entretien et maison','#6f7d8c'],['sur','Surgelés','#4fb3d9'],['div','Divers','#8a8578']];
 const KW={
@@ -384,10 +416,19 @@ async function asPng(){try{await document.fonts.load('700 40px "Barlow Condensed
       y+=LH}}
   return cv}
 function download(name,blob){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000)}
+async function shareLink(){
+  const data={t:Date.now(),g:groups().map(({c,g})=>[c.name,c.color,g.map(i=>[i.name,i.qty||'',i.st==='got'?1:0])])};
+  let bytes=new TextEncoder().encode(JSON.stringify(data)),kind='j';
+  if(window.CompressionStream){try{bytes=new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer());kind='z'}catch(e){}}
+  let s='';for(const b of bytes)s+=String.fromCharCode(b);
+  return location.origin+location.pathname+'#l='+kind+btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}
 async function share(){if(!groups().length){toast('La liste à acheter est vide');return}
-  openSheet('<h2 class="h">Partager la liste</h2><div class="acts" style="margin-top:0"><button class="big" id="shP">Envoyer l\'image</button><button class="ghost" id="shT">Envoyer le texte</button><button class="ghost" id="shF">Fichier .txt</button><button class="ghost" id="shD">Enregistrer l\'image</button></div><p class="note" id="shN"></p><img class="prev" id="shI" alt="Aperçu de la liste en image"><div class="acts"><button class="ghost" data-x="close">Fermer</button></div>');
+  openSheet('<h2 class="h">Partager la liste</h2><div class="acts" style="margin-top:0"><button class="big" id="shL">Envoyer le lien (lecture seule)</button></div><p class="note">Le lien affiche la liste actuelle, rangée par rayon, sans possibilité de la modifier.</p><div class="acts"><button class="ghost" id="shP">Envoyer l\'image</button><button class="ghost" id="shT">Envoyer le texte</button><button class="ghost" id="shF">Fichier .txt</button><button class="ghost" id="shD">Image .png</button></div><p class="note" id="shN"></p><img class="prev" id="shI" alt="Aperçu de la liste en image"><div class="acts"><button class="ghost" data-x="close">Fermer</button></div>');
   const cv=await asPng(),blob=await new Promise(r=>cv.toBlob(r,'image/png'));$('shI').src=URL.createObjectURL(blob);
   const file=new File([blob],'courses-'+today()+'.png',{type:'image/png'});
+  $('shL').onclick=async()=>{const url=await shareLink();
+    if(navigator.share){try{await navigator.share({title:'Liste de courses',text:'Ma liste de courses :',url});return}catch(e){if(e&&e.name==='AbortError')return}}
+    try{await navigator.clipboard.writeText(url);$('shN').textContent='Lien copié, colle-le dans un message.'}catch(e){$('shN').textContent='Copie refusée par le navigateur.'}};
   $('shP').onclick=async()=>{if(navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file],title:'Liste de courses'})}catch(e){}}else{download(file.name,blob);$('shN').textContent='Partage direct indisponible : image enregistrée dans Téléchargements.'}};
   $('shT').onclick=async()=>{const t=asText();if(navigator.share){try{await navigator.share({title:'Liste de courses',text:t})}catch(e){}}else{try{await navigator.clipboard.writeText(t);$('shN').textContent='Texte copié.'}catch(e){$('shN').textContent='Copie refusée.'}}};
   $('shF').onclick=()=>{download('courses-'+today()+'.txt',new Blob([asText()],{type:'text/plain'}));$('shN').textContent='Fichier enregistré dans Téléchargements.'};
