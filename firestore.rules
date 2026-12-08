@@ -1,0 +1,24 @@
+rules_version = '2';
+// Liste de courses partagée : accès uniquement avec l'identifiant secret contenu dans le lien d'invitation.
+// Impossible de lister ou de chercher les listes existantes.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function ok(id) {
+      return request.auth != null && id.size() >= 20 && id.size() <= 40;
+    }
+    match /lists/{listId} {
+      allow get: if ok(listId);
+      allow list, delete: if false;
+      allow create, update: if ok(listId)
+        && request.resource.data.keys().hasOnly(['cats', 't', 'revoked']);
+      match /items/{itemId} {
+        allow get, list, delete: if ok(listId);
+        allow create, update: if ok(listId)
+          && request.resource.data.keys().hasOnly(['id', 'name', 'cat', 'st', 'qty', 'c', 'u'])
+          && request.resource.data.name is string
+          && request.resource.data.name.size() <= 120
+          && request.resource.data.st in ['off', 'need', 'got'];
+      }
+    }
+  }
+}

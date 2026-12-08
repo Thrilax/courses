@@ -7,6 +7,7 @@
 <meta name="theme-color" content="#f6f3ec" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#14130f" media="(prefers-color-scheme: dark)">
 <link rel="manifest" href="manifest.webmanifest">
+<script src="config.js"></script>
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <style>
@@ -51,6 +52,9 @@ button{cursor:pointer;border:0;background:none}
 .addbtn span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sel{flex:1 1 100%;height:46px;border-radius:12px;border:1.5px solid var(--line);background:var(--card);padding:0 10px;font-size:16px}
 .tools{display:flex;gap:8px;padding:10px 14px 0;flex-wrap:wrap}
+.sync{font-size:13px;margin:6px 2px 0;color:var(--mute);display:flex;align-items:center;gap:6px}
+.sync::before{content:'';width:8px;height:8px;border-radius:50%;background:var(--mute);flex:none}
+.sync[data-s=ok]::before{background:var(--green)}.sync[data-s=off]::before,.sync[data-s=pend]::before{background:#d9a92a}.sync[data-s=err]::before{background:var(--red)}
 .chip{height:38px;padding:0 14px;border-radius:19px;border:1.5px solid var(--line);font-size:14px;font-weight:500;color:var(--mute)}
 .chip[aria-pressed=true]{border-color:var(--ink);color:var(--ink)}
 
@@ -146,6 +150,7 @@ li.flash{animation:fl 1.2s ease-out}
     <button id="mPrep" aria-pressed="true">Préparer<b id="cNeed">0</b></button>
     <button id="mShop" aria-pressed="false">En magasin</button>
   </div>
+  <div class="sync" id="sync" hidden></div>
 </div></header>
 
 <section class="add wrap" id="addZone">
@@ -251,7 +256,8 @@ const coll=new Intl.Collator('fr',{sensitivity:'base'});
 const divId=()=>(cats.find(x=>x.id==='div')||cats[cats.length-1]).id;
 const cap=s=>s.charAt(0).toUpperCase()+s.slice(1);
 let saveT=0;
-function persist(){clearTimeout(saveT);saveT=setTimeout(()=>{try{localStorage.setItem(LS,JSON.stringify({v:1,cats,items:[...items.values()]}))}catch(e){toast('Stockage plein ou indisponible')}},150)}
+function saveLS(){clearTimeout(saveT);saveT=setTimeout(()=>{try{localStorage.setItem(LS,JSON.stringify({v:1,cats,items:[...items.values()]}))}catch(e){toast('Stockage plein ou indisponible')}},150)}
+function persist(){saveLS();pushRemote()}
 function uiSave(){try{localStorage.setItem(LSUI,JSON.stringify({mode,filt,closed}))}catch(e){}}
 let loaded=false;
 try{const c=JSON.parse(localStorage.getItem(LS)||'null');if(c&&Array.isArray(c.items)){for(const i of c.items)items.set(i.id,i);if(c.cats&&c.cats.length)cats=c.cats;loaded=true}}catch(e){}
@@ -363,6 +369,7 @@ function settings(){
   const nd=dupGroups().length;
   openSheet('<h2 class="h">Rayons</h2><p class="note" style="margin-top:0">Range-les dans l\'ordre de ton magasin : le mode En magasin suit cet ordre.</p><div id="catL" style="margin-top:10px"></div><div class="acts"><button class="ghost" id="cAdd">Ajouter un rayon</button></div>'+
   '<h3 class="h">Catalogue</h3><div class="acts" style="margin-top:0"><button class="ghost" id="sClear">Vider la liste à acheter</button>'+(nd?'<button class="ghost" id="sDup">Fusionner '+nd+' doublon'+(nd>1?'s':'')+'</button>':'')+'</div>'+
+  '<h3 class="h">Liste partagée</h3><div id="shareSet"></div>'+
   '<h3 class="h">Sauvegarde</h3><p class="note" style="margin-top:0">Les données restent sur ce téléphone. Exporte de temps en temps pour garder une copie.</p><div class="acts"><button class="ghost" id="sExp">Exporter (.json)</button><button class="ghost" id="sImp">Importer un .json</button></div><p class="note" id="sNote"></p><div class="acts"><button class="big" data-x="close">Fermer</button></div>');
   const draw=()=>{$('catL').innerHTML=cats.map((c,k)=>'<div class="cat"><i style="background:'+esc(c.color)+'"></i><input value="'+esc(c.name)+'" data-rn="'+k+'" aria-label="Nom du rayon"><button class="ib" data-up="'+k+'" aria-label="Monter"'+(k?'':' disabled style="opacity:.25"')+'><svg viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg></button><button class="ib" data-dn="'+k+'" aria-label="Descendre"'+(k<cats.length-1?'':' disabled style="opacity:.25"')+'><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button><button class="ib" data-rm="'+k+'" aria-label="Supprimer le rayon"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>').join('')};
   draw();
@@ -384,6 +391,7 @@ function settings(){
     persist();render();close();toast(n+' doublon'+(n>1?'s':'')+' fusionné'+(n>1?'s':''))};
   $('sExp').onclick=()=>download('courses-sauvegarde-'+today()+'.json',new Blob([JSON.stringify({v:1,cats,items:[...items.values()]},null,1)],{type:'application/json'}));
   $('sImp').onclick=()=>$('fileIn').click();
+  drawShareSet();
 }
 $('fileIn').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
   try{const d=JSON.parse(await f.text());if(!Array.isArray(d.items))throw 0;
@@ -422,8 +430,17 @@ async function shareLink(){
   if(window.CompressionStream){try{bytes=new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer());kind='z'}catch(e){}}
   let s='';for(const b of bytes)s+=String.fromCharCode(b);
   return location.origin+location.pathname+'#l='+kind+btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}
-async function share(){if(!groups().length){toast('La liste à acheter est vide');return}
-  openSheet('<h2 class="h">Partager la liste</h2><div class="acts" style="margin-top:0"><button class="big" id="shL">Envoyer le lien (lecture seule)</button></div><p class="note">Le lien affiche la liste actuelle, rangée par rayon, sans possibilité de la modifier.</p><div class="acts"><button class="ghost" id="shP">Envoyer l\'image</button><button class="ghost" id="shT">Envoyer le texte</button><button class="ghost" id="shF">Fichier .txt</button><button class="ghost" id="shD">Image .png</button></div><p class="note" id="shN"></p><img class="prev" id="shI" alt="Aperçu de la liste en image"><div class="acts"><button class="ghost" data-x="close">Fermer</button></div>');
+async function share(){const has=groups().length>0,cfg=!!window.FIREBASE_CONFIG;
+  openSheet('<h2 class="h">Partager la liste</h2>'+
+   (cfg?'<div class="acts" style="margin-top:0"><button class="big" id="shJ">'+(listId?'Inviter à modifier (lien privé)':'Partager en modification')+'</button></div><p class="note">La personne voit et modifie la même liste que toi, en direct. Seuls ceux qui ont le lien y ont accès.</p>':'')+
+   (has?'<h3 class="h">Copie de la liste à acheter</h3><div class="acts" style="margin-top:0"><button class="ghost" id="shL">Lien lecture seule</button><button class="ghost" id="shP">Envoyer l\'image</button><button class="ghost" id="shT">Envoyer le texte</button><button class="ghost" id="shF">Fichier .txt</button></div><img class="prev" id="shI" alt="Aperçu de la liste en image">':(cfg?'':'<p>La liste à acheter est vide.</p>'))+
+   '<p class="note" id="shN"></p><div class="acts"><button class="ghost" data-x="close">Fermer</button></div>');
+  if(cfg)$('shJ').onclick=async()=>{if(!listId){$('shN').textContent='Création de la liste partagée...';await enableShare()}
+    if(!listId){$('shN').textContent='Impossible de créer la liste partagée : vérifie le réseau et réessaie.';return}
+    const url=location.origin+location.pathname+'#join='+listId;
+    if(navigator.share){try{await navigator.share({title:'Liste de courses',text:'Rejoins ma liste de courses :',url});return}catch(e){if(e&&e.name==='AbortError')return}}
+    try{await navigator.clipboard.writeText(url);$('shN').textContent='Lien d\'invitation copié.'}catch(e){$('shN').textContent=url}};
+  if(!has)return;
   const cv=await asPng(),blob=await new Promise(r=>cv.toBlob(r,'image/png'));$('shI').src=URL.createObjectURL(blob);
   const file=new File([blob],'courses-'+today()+'.png',{type:'image/png'});
   $('shL').onclick=async()=>{const url=await shareLink();
@@ -432,8 +449,65 @@ async function share(){if(!groups().length){toast('La liste à acheter est vide'
   $('shP').onclick=async()=>{if(navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file],title:'Liste de courses'})}catch(e){}}else{download(file.name,blob);$('shN').textContent='Partage direct indisponible : image enregistrée dans Téléchargements.'}};
   $('shT').onclick=async()=>{const t=asText();if(navigator.share){try{await navigator.share({title:'Liste de courses',text:t})}catch(e){}}else{try{await navigator.clipboard.writeText(t);$('shN').textContent='Texte copié.'}catch(e){$('shN').textContent='Copie refusée.'}}};
   $('shF').onclick=()=>{download('courses-'+today()+'.txt',new Blob([asText()],{type:'text/plain'}));$('shN').textContent='Fichier enregistré dans Téléchargements.'};
-  $('shD').onclick=()=>{download(file.name,blob);$('shN').textContent='Image enregistrée dans Téléchargements.'};
 }
+
+/* ================= liste partagée : Firebase Firestore, cache hors ligne ================= */
+const LSL='courses.list',LSB='courses.backup';
+let listId=null;try{listId=localStorage.getItem(LSL)}catch(e){}
+let fb=null,fdb=null,fauth=null,lastSent=new Map(),lastCats='',unsub=[],gotServer=false;
+const IK=['id','name','cat','st','qty','c','u'];
+const clean=i=>{const o={};for(const k of IK)if(i[k]!==undefined&&i[k]!==null)o[k]=i[k];return o};
+function newId(){const b=crypto.getRandomValues(new Uint8Array(18));let s='';for(const x of b)s+=String.fromCharCode(x);return btoa(s).replace(/\+/g,'-').replace(/\//g,'_')}
+function setSync(s){const el=$('sync');el.hidden=s==='local';el.dataset.s=s;
+  el.textContent={wait:'Connexion à la liste partagée...',ok:'Liste partagée, à jour',pend:'Envoi des modifications...',off:'Hors ligne : modifications gardées sur le téléphone',err:'Synchro impossible pour l\'instant, la liste reste utilisable'}[s]||''}
+function pushRemote(){if(!fdb||!listId||!fauth||!fauth.currentUser)return;
+  let b=fb.writeBatch(fdb),n=0;const flush=()=>{if(n){const bb=b;bb.commit().catch(e=>{console.warn(e);setSync('err')});b=fb.writeBatch(fdb);n=0}};
+  for(const [id,it] of items){const c=clean(it),j=JSON.stringify(c);if(lastSent.get(id)!==j){b.set(fb.doc(fdb,'lists',listId,'items',id),c);lastSent.set(id,j);if(++n>=400)flush()}}
+  for(const id of [...lastSent.keys()])if(!items.has(id)){b.delete(fb.doc(fdb,'lists',listId,'items',id));lastSent.delete(id);if(++n>=400)flush()}
+  const cj=JSON.stringify(cats);if(cj!==lastCats){b.set(fb.doc(fdb,'lists',listId),{cats,t:Date.now()});lastCats=cj;n++}
+  flush()}
+async function fbInit(){if(fdb)return true;if(!window.FIREBASE_CONFIG)return false;
+  try{fb=await import('./firebase.js');const app=fb.initializeApp(window.FIREBASE_CONFIG);
+    fdb=fb.initializeFirestore(app,{localCache:fb.persistentLocalCache({tabManager:fb.persistentMultipleTabManager()})});
+    fauth=fb.getAuth(app);
+    await new Promise(res=>{const off=fb.onAuthStateChanged(fauth,u=>{if(u){off();res()}else fb.signInAnonymously(fauth).catch(()=>setSync('off'))})});
+    return true}catch(e){console.warn(e);fdb=null;setSync('err');return false}}
+function stopSync(){for(const u of unsub)u();unsub=[];lastSent=new Map();lastCats='';gotServer=false}
+async function startSync(upload){if(!window.FIREBASE_CONFIG||!listId){setSync('local');return}
+  setSync(navigator.onLine?'wait':'off');
+  if(!await fbInit())return;
+  const id=listId;if(upload)pushRemote();
+  const err=e=>{console.warn(e);setSync('err')};
+  unsub.push(fb.onSnapshot(fb.doc(fdb,'lists',id),s=>{if(id!==listId||!s.exists())return;const d=s.data();
+    if(d.revoked){leaveList('Ce lien de liste a été désactivé. Tu gardes une copie sur ce téléphone.');return}
+    if(Array.isArray(d.cats)&&d.cats.length){cats=d.cats.map(c=>({...c}));lastCats=JSON.stringify(cats);saveLS();render();renderAdd()}},err));
+  unsub.push(fb.onSnapshot(fb.collection(fdb,'lists',id,'items'),{includeMetadataChanges:true},s=>{if(id!==listId)return;
+    const fc=s.metadata.fromCache;if(!fc)gotServer=true;
+    setSync(fc?(navigator.onLine&&!gotServer?'wait':'off'):s.metadata.hasPendingWrites?'pend':'ok');
+    if(fc&&s.empty&&!gotServer)return;
+    const m=new Map(),ls=new Map();for(const d of s.docs){const it={...d.data(),id:d.id};m.set(d.id,it);ls.set(d.id,JSON.stringify(clean(it)))}
+    items=m;lastSent=ls;saveLS();render();renderAdd()},err))}
+async function enableShare(){if(!await fbInit())return;listId=newId();try{localStorage.setItem(LSL,listId)}catch(e){}stopSync();await startSync(true)}
+function leaveList(msg){stopSync();listId=null;try{localStorage.removeItem(LSL)}catch(e){}setSync('local');saveLS();render();if(msg)toast(msg)}
+async function rotateLink(){const old=listId,ids=[...items.keys()];stopSync();listId=newId();try{localStorage.setItem(LSL,listId)}catch(e){}
+  await startSync(true);
+  const b=fb.writeBatch(fdb);for(const i of ids)b.delete(fb.doc(fdb,'lists',old,'items',i));b.set(fb.doc(fdb,'lists',old),{revoked:true,t:Date.now()});b.commit().catch(()=>{})}
+function joinList(id){const cur=items.size;
+  openSheet('<h2 class="h">Rejoindre la liste partagée</h2><p>Tu vas voir et modifier la même liste que la personne qui t\'a invité, en direct.</p>'+(cur&&!listId?'<p class="note">Ta liste actuelle sur ce téléphone ('+cur+' articles) est mise de côté. Tu pourras la récupérer dans les réglages.</p>':'')+'<div class="acts"><button class="ghost" data-x="close">Annuler</button><button class="big" id="jOk">Rejoindre</button></div>');
+  $('jOk').onclick=async()=>{if(cur&&!listId){try{localStorage.setItem(LSB,JSON.stringify({v:1,cats,items:[...items.values()]}))}catch(e){}}
+    stopSync();listId=id;try{localStorage.setItem(LSL,id)}catch(e){}items=new Map();saveLS();render();close();await startSync(false);toast('Liste partagée rejointe')}}
+function checkJoin(){const m=location.hash.match(/^#join=([A-Za-z0-9_-]{20,40})$/);if(!m)return;history.replaceState(null,'',location.pathname);
+  if(!window.FIREBASE_CONFIG){toast('Synchro non configurée sur ce site');return}
+  if(m[1]===listId){toast('Tu es déjà sur cette liste');return}joinList(m[1])}
+function drawShareSet(){const el=$('shareSet');if(!el)return;
+  if(!window.FIREBASE_CONFIG){el.innerHTML='<p class="note" style="margin-top:0">Synchro pas encore configurée (fichier config.js).</p>';return}
+  let bk=null;try{bk=JSON.parse(localStorage.getItem(LSB)||'null')}catch(e){}
+  el.innerHTML=listId?'<p class="note" style="margin-top:0">Cette liste est partagée. Toute personne qui a le lien d\'invitation peut la modifier.</p><div class="acts"><button class="ghost" id="lRot">Changer le lien</button><button class="ghost danger" id="lLeave">Quitter la liste partagée</button></div>'
+    :'<p class="note" style="margin-top:0">Liste sur ce téléphone uniquement. Le bouton Partager permet d\'inviter quelqu\'un à la modifier.</p>'+(bk&&bk.items&&bk.items.length?'<div class="acts"><button class="ghost" id="lBk">Restaurer ma liste mise de côté ('+bk.items.length+')</button></div>':'');
+  if(listId){
+    $('lRot').onclick=e=>{const b=e.currentTarget;if(b.dataset.arm!=='1'){b.dataset.arm='1';b.textContent='Confirmer : l\'ancien lien ne marchera plus';return}rotateLink();close();toast('Nouveau lien créé : renvoie-le aux personnes concernées')};
+    $('lLeave').onclick=e=>{const b=e.currentTarget;if(b.dataset.arm!=='1'){b.dataset.arm='1';b.textContent='Confirmer (tu gardes une copie)';return}leaveList('Liste partagée quittée, copie gardée sur ce téléphone');close()}}
+  else if($('lBk'))$('lBk').onclick=()=>{items=new Map(bk.items.map(i=>[i.id,i]));if(Array.isArray(bk.cats)&&bk.cats.length)cats=bk.cats;try{localStorage.removeItem(LSB)}catch(e){}saveLS();render();close();toast('Liste restaurée')}}
 
 /* ================= écran allumé en magasin ================= */
 let lock=null;
@@ -456,9 +530,13 @@ $('bDone').onclick=finishShop;$('bShare').onclick=share;$('bSet').onclick=settin
 $('ov').onclick=e=>{if(e.target.id==='ov'||e.target.closest('[data-x=close]'))close()};
 document.addEventListener('keydown',e=>{if(e.key==='Escape')close()});
 $('tUndo').onclick=()=>{if(undoFn)undoFn();undoFn=null;$('toast').classList.remove('on')};
-window.addEventListener('storage',e=>{if(e.key===LS)location.reload()});
+window.addEventListener('storage',e=>{if(e.key===LS&&!listId)location.reload()});
+window.addEventListener('hashchange',checkJoin);
+window.addEventListener('online',()=>{if(listId&&fdb)setSync('wait')});
+window.addEventListener('offline',()=>{if(listId)setSync('off')});
 
 render();renderAdd();if(mode==='shop')wake(true);
+if(listId)startSync(false);checkJoin();
 if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
 }
 </script>
